@@ -1,0 +1,22 @@
+# Compiled DOS binaries & object files
+*.com
+*.exe
+*.obj
+*.o
+*.bin
+
+# NASM listings & map files
+*.lst
+*.map
+
+# Temporary build/run logs & archives
+*.log
+*.zip
+
+# Editor / IDE metadata
+.vs/
+.vscode/
+
+# OS metadata
+.DS_Store
+Thumbs.db
