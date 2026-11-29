@@ -212,6 +212,16 @@ copyscreen:
         push si
         push di
         push cx
+        push dx
+        mov dx, 0x3DA          ; wait for the start of vertical retrace to avoid tearing
+copyscreen_w1:
+        in al, dx
+        test al, 8
+        jnz copyscreen_w1
+copyscreen_w2:
+        in al, dx
+        test al, 8
+        jz copyscreen_w2
         mov ax, cs
         mov ds, ax
         mov si, bufarr
@@ -221,6 +231,7 @@ copyscreen:
         mov cx, 2000
         cld
         rep movsw
+        pop dx
         pop cx
         pop di
         pop si
@@ -245,121 +256,71 @@ cellpos:
         pop bx
         ret
 
-tilecell:
-        push bx
-        xor ah, ah
-        mov bx, ax
-        mov al, [tilechar+bx]
-        cmp bx, 0   ; TL_H
-        jne tilecell_notflat
-        test cl, 1
-        jz tilecell_done
-        mov al, 0xD8
-        jmp tilecell_done
-tilecell_notflat:
-        cmp bx, 1   ; TL_V
-        jne tilecell_done
-        test dl, 1
-        jz tilecell_done
-        mov al, 0xD7
-tilecell_done:
-        mov ah, 0x60   ; A_TRACK
-        pop bx
-        ret
-
-tilerun:
-        push bp
-        mov bp, sp
-        push ax
-        push bx
-        push cx
-        push dx
-        push si
-        push di
-        mov si, [bp+14]
-        mov di, [bp+12]
-        mov bx, [bp+10]
-tilerun_next:
-        mov cx, di
-        mov dx, si
-        mov ax, [bp+8]
-        call tilecell
-        push dx
-        push cx
-        push ax
-        call putcell
-        add si, [bp+6]
-        add di, [bp+4]
-        dec bx
-        jnz tilerun_next
-        pop di
-        pop si
-        pop dx
-        pop cx
-        pop bx
-        pop ax
-        pop bp
-        ret 12
+; ---------------------------------------------------------------------------
+; Game screen graphics (text mode 80x25, video memory 0xB800 only)
+;   row 0      HUD: TIME | SCORE | hearts on black
+;   row 1      double yellow rule
+;   rows 2-24  grass field, yellow frame on the left and bottom, river on the right
+; Track layout (row, column):
+;   spine columns 14-15 (rows 5-22), entries at rows 9 and 19 (columns 3-14),
+;   stations A,B,C,D,D at rows 5,8,13,16,22 (columns 68-71)
+; ---------------------------------------------------------------------------
 
 drawgrass:
         push ax
-        push bx
         push cx
-        push dx
         push di
         push es
         mov ax, cs
         mov es, ax
-        mov word [grassseed], 0x2F6B
         mov di, [drawbase]
+        mov ax, 0x2220          ; green on green, blank
         mov cx, 2000
         cld
-drawgrass_cell:
-        mov ax, [grassseed]
-        mov bx, 25173
-        mul bx
-        add ax, 13849
-        mov [grassseed], ax
-        mov al, ah
-        and al, 15
-        xor ah, ah
-        mov bx, ax
-        mov al, [grasschars+bx]
-        mov ah, 0x2A   ; A_GRASS
-        stosw
-        loop drawgrass_cell
+        rep stosw
         pop es
         pop di
+        pop cx
+        pop ax
+        ret
+
+setfont:                        ; text mode stays 80x25 at 0xB800; four unused characters get thin strips
+        push ax
+        push bx
+        push cx
+        push dx
+        push bp
+        push es
+        mov ax, cs
+        mov es, ax
+        mov bp, trackfont
+        mov ax, 0x1100          ; INT 10h AX=1100h: load user character bitmaps
+        mov bx, 0x1000          ; 16 bytes per character, block 0
+        mov cx, 7
+        mov dx, 0xD0            ; characters 0xD0..0xD6 (0xC0-0xDF keep their 9th pixel column joined)
+        int 0x10
+        pop es
+        pop bp
         pop dx
         pop cx
         pop bx
         pop ax
         ret
 
-drawtrees:
+setpalette:                     ; text mode stays 80x25 at 0xB800; only colour 5 is redefined
         push ax
-        push si
-        xor si, si
-drawtrees_tree:
-        mov al, [treetab+si]
-        cmp al, 0xFF
-        je drawtrees_done
-        xor ah, ah
-        push ax
-        mov al, [treetab+si+1]
-        xor ah, ah
-        push ax
-        mov ax, si
-        shr ax, 1
-        and al, 1
-        add al, 5
-        mov ah, 0x2A   ; A_GRASS
-        push ax
-        call putcell
-        add si, 2
-        jmp drawtrees_tree
-drawtrees_done:
-        pop si
+        push bx
+        push cx
+        push dx
+        mov ax, 0x1010          ; INT 10h AX=1010h: set one DAC colour register
+        mov bx, 5               ; attribute colour 5 (magenta) becomes dark green
+        xor dh, dh              ; red
+        mov ch, 24              ; green
+        xor cl, cl              ; blue
+        int 0x10
+        pop dx
+        pop cx
+        pop bx
         pop ax
         ret
 
@@ -368,38 +329,114 @@ drawscenery:
         push bx
         push cx
         push dx
+        push si
         call drawgrass
-        call drawtrees
-        mov ax, 18
-        mov bx, 71
+        mov ax, 24
+        xor bx, bx
+        mov cx, 80
+        mov dx, 0x0720          ; black margin under the field
+        call fillrow
+        mov ax, 2
+drawscenery_river:
+        mov bx, 72
+        mov cx, 1
+        mov dx, 0x7020          ; grey river bank
+        call fillrow
+        mov bx, 73
         mov cx, 7
-        mov dx, 0x19F7
+        mov dx, 0x1720          ; blue water
         call fillrow
         inc ax
+        cmp ax, 24
+        jb drawscenery_river
+        mov ax, 2
+drawscenery_left:
+        xor bx, bx
+        mov cx, 1
+        mov dx, 0x2EDD          ; yellow frame, left side (left half block)
         call fillrow
         inc ax
+        cmp ax, 23
+        jb drawscenery_left
+        xor bx, bx              ; ax = 23: frame along the bottom of the field
+        mov cx, 72
+        mov dx, 0x2EDC          ; lower half block
         call fillrow
+        mov ax, 2
+drawscenery_dash:
+        mov bx, 74
+        mov dx, 0x19C4          ; light blue ripple marks every 5 rows
+        call wordat
+        mov bx, 77
+        call wordat
+        add ax, 5
+        cmp ax, 23
+        jb drawscenery_dash
+        mov si, tufts
+drawscenery_tuft:
+        mov al, [si]
+        cmp al, 0xFF
+        je drawscenery_tuftdone
+        xor ah, ah              ; ax = row
+        mov bl, [si+1]
+        xor bh, bh              ; bx = column
+        mov dx, 0x2A22          ; light green grass tuft
+        call wordat
+        add si, 2
+        jmp drawscenery_tuft
+drawscenery_tuftdone:
+        mov si, bushes
+drawscenery_bush:
+        mov al, [si]
+        cmp al, 0xFF
+        je drawscenery_bushdone
+        xor ah, ah              ; ax = row of the light top
+        mov bl, [si+1]
+        xor bh, bh              ; bx = left column of the wide dark base
+        inc bx
+        mov cx, 3
+        mov dx, 0x2ADC          ; light green top
+        call fillrow
+        dec bx
+        inc ax
+        mov cx, 5
+        mov dx, 0x5020          ; solid dark green base (colour 5 = dark green, see setpalette)
+        call fillrow
+        add si, 2
+        jmp drawscenery_bush
+drawscenery_bushdone:
+        mov ax, 3
+        mov bx, 1
+        call drawpine           ; tree directly above tunnel 1 (rows 3-6)
+        mov ax, 19
+        mov bx, 1
+        call drawpine           ; tree directly below tunnel 2 (rows 19-22)
+        pop si
         pop dx
         pop cx
         pop bx
         pop ax
         ret
 
-drawtunnel:
+drawtunnel:                     ; ax = row of the entry track; thin grey outline, black opening
         push ax
         push bx
         push cx
         push dx
-        mov bx, 10
-        mov cx, 3
+        mov bx, 1
+        mov cx, 2
         dec ax
-        mov dx, 0x28DC
+        mov dx, 0x28D3          ; thin roof (strip along the bottom of the row above)
         call fillrow
         inc ax
-        mov dx, 0x0020
-        call fillrow
+        mov dx, 0x08D5          ; thin left wall on black
+        call wordat
+        inc bx
+        mov dx, 0x08D6          ; thin right wall on black
+        call wordat
+        dec bx
         inc ax
-        mov dx, 0x28DF
+        mov dx, 0x28D4          ; thin floor (strip along the top of the row below)
         call fillrow
         pop dx
         pop cx
@@ -407,53 +444,30 @@ drawtunnel:
         pop ax
         ret
 
-drawbuilding:
+drawbuilding:                   ; params: row, station index, letter. One black row centred on the track, thin grey caps.
         push bp
         mov bp, sp
         push ax
         push bx
         push cx
         push dx
-        mov bx, [bp+6]
-        mov ah, [stationcap+bx]
-        mov al, 0xDC
-        mov dx, ax
         mov ax, [bp+8]
         dec ax
-        mov bx, 66   ; STCOL
+        mov bx, 68              ; station column (box is columns 68-70, column 71 stays grass)
         mov cx, 3
+        mov dx, 0x27D3          ; thin grey cap above the box
         call fillrow
-        mov bx, [bp+6]
-        mov ah, [stationcap+bx]
-        mov al, 0xDF
-        mov dx, ax
-        mov ax, [bp+8]
         inc ax
-        mov bx, 66   ; STCOL
-        mov cx, 3
+        mov dx, 0x0F20          ; black body
         call fillrow
-        mov bx, [bp+6]
-        mov ah, [stationbody+bx]
-        mov al, 0x20
-        mov dx, ax
-        mov ax, [bp+8]
-        mov bx, 66+1   ; STCOL
-        mov cx, 2
+        inc ax
+        mov dx, 0x27D4          ; thin grey cap below the box (strip along the top of the row)
         call fillrow
         push word [bp+8]
-        mov ax, 66   ; STCOL
+        mov ax, 69
         push ax
-        mov bx, [bp+6]
-        mov ah, [stationbody+bx]
+        mov ah, 0x0F            ; white letter on black
         mov al, [bp+4]
-        push ax
-        call putcell
-        push word [bp+8]
-        mov ax, 66+3   ; STCOL
-        push ax
-        mov bx, [bp+6]
-        mov ah, [stationcap+bx]
-        mov al, 0xDD
         push ax
         call putcell
         pop dx
@@ -470,8 +484,10 @@ drawstatic:
         push dx
         push si
         mov word [drawbase], bgarr
+        call setpalette
+        call setfont
         call drawscenery
-        mov ax, 9
+        mov ax, 8
         call drawtunnel
         mov ax, 18
         call drawtunnel
@@ -488,24 +504,45 @@ drawstatic_cells:
         mov al, [cells+bx+6]   ; CELL_TILE
         cmp al, 0xFF   ; TL_NONE
         je drawstatic_nextcell
-        call tilecell
+        cmp al, 1      ; TL_V: spine, two columns wide
+        je drawstatic_spine
         push dx
         push cx
+        mov ax, 0x6ED0          ; horizontal track glyph: yellow rails and sleepers on brown
+        push ax
+        call putcell
+        jmp drawstatic_nextcell
+drawstatic_spine:
+        push dx
+        push cx
+        mov ax, 0x6ED2          ; right half of the spine (glyph)
+        push ax
+        call putcell
+        dec cx
+        push dx
+        push cx
+        mov ax, 0x6ED1          ; left half of the spine (glyph)
         push ax
         call putcell
 drawstatic_nextcell:
         inc si
-        cmp si, 227   ; CELLCOUNT
+        cmp si, 255   ; CELLCOUNT
         jb drawstatic_cells
         xor si, si
 drawstatic_badge:
         mov al, [switchcell+si]
         call cellpos
-        push dx
-        push cx
+        mov ax, dx
+        mov bx, cx
+        push ax                 ; row, column for the digit
+        push bx
+        dec bx
+        mov cx, 2
+        mov dx, 0x0F20          ; black switch box, two columns wide
+        call fillrow
         mov ax, si
         add ax, '1'
-        mov ah, 0x70   ; A_BADGE
+        mov ah, 0x0F            ; white digit
         push ax
         call putcell
         inc si
@@ -530,11 +567,24 @@ drawstatic_station:
         xor ax, ax
         xor bx, bx
         mov cx, 80
-        mov dx, 0x6020
+        mov dx, 0x0F20          ; HUD bar: black
         call fillrow
         mov ax, 1
-        mov dx, 0x26DF
+        mov dx, 0x0ECD          ; double yellow rule under the HUD
         call fillrow
+        xor ax, ax
+        mov bx, 8
+        mov dx, 0x0F
+        mov si, strtime
+        call strat
+        mov bx, 34
+        mov si, strscore
+        call strat
+        mov bx, 26
+        mov dx, 0x0EB3          ; yellow separators
+        call wordat
+        mov bx, 53
+        call wordat
         pop si
         pop dx
         pop cx
@@ -542,7 +592,7 @@ drawstatic_station:
         pop ax
         ret
 
-drawsignals:
+drawsignals:                    ; white arrow on the first cell of each switch's selected route
         push ax
         push bx
         push cx
@@ -556,25 +606,32 @@ drawsignals_switch:
         mov bx, ax
         shl bx, 1
         shl bx, 1
-        shl bx, 1
-        xor di, di
-drawsignals_route:
-        mov al, [cells+bx+2+di]   ; CELL_NEXT0
-        call cellpos
-        push dx
-        push cx
+        shl bx, 1               ; bx = record of the switch cell
         mov al, [swstate+si]
         xor ah, ah
-        cmp ax, di
-        mov ax, 0x6C07
-        jne drawsignals_lamp
-        mov ax, 0x6A07
-drawsignals_lamp:
+        mov di, ax
+        mov al, [cells+bx+2+di] ; CELL_NEXT0 + selected route
+        xor ah, ah
+        mov di, ax
+        shl di, 1
+        shl di, 1
+        shl di, 1               ; di = record of the next cell
+        mov dl, [cells+di+0]    ; CELL_ROW
+        xor dh, dh
+        mov cl, [cells+di+1]    ; CELL_COL
+        xor ch, ch
+        mov al, 0x10            ; right arrow
+        cmp dl, [cells+bx+0]
+        je drawsignals_put
+        mov al, 0x1F            ; down arrow
+        ja drawsignals_put
+        mov al, 0x1E            ; up arrow
+drawsignals_put:
+        mov ah, 0x6F            ; white on brown
+        push dx
+        push cx
         push ax
         call putcell
-        inc di
-        cmp di, 2
-        jb drawsignals_route
         inc si
         cmp si, 4
         jb drawsignals_switch
@@ -600,16 +657,16 @@ drawflashes_next:
         call cellpos
         mov bx, cx
         mov ax, dx
-        push ax
-        push bx
-        inc bx
-        mov cx, 2
-        mov dx, 0x7020
+        mov cx, 3
+        mov dx, 0x7020          ; grey flash over the station box
         call fillrow
+        push ax
+        inc bx
+        push bx
         cmp byte [stflashbad+si], 0
-        mov ax, 0x7458
+        mov ax, 0x7458          ; red X: wrong station
         jne drawflashes_put
-        mov ax, 0x72FB
+        mov ax, 0x72FB          ; green tick: delivered
 drawflashes_put:
         push ax
         call putcell
@@ -624,31 +681,53 @@ drawflashes_skip:
         pop ax
         ret
 
-drawtrains:
+drawtrains:                     ; black box with the destination letter
         push ax
         push bx
         push cx
         push dx
         push si
         xor si, si
-drawtrains_train:
+drawtrains_pad:                 ; pass 1: black padding beside every train
+        mov al, [trcell+si]
+        cmp al, 0xFF   ; NOTRAIN
+        je drawtrains_padnext
+        call cellpos
+        mov ax, dx
+        mov bx, cx
+        dec bx
+        mov dx, 0x0F20
+        call wordat             ; left padding
+        mov bl, [trcell+si]
+        xor bh, bh
+        shl bx, 1
+        shl bx, 1
+        shl bx, 1
+        cmp byte [cells+bx+6], 0   ; only horizontal track gets right padding
+        jne drawtrains_padnext
+        mov bx, cx
+        inc bx
+        call wordat
+drawtrains_padnext:
+        inc si
+        cmp si, 8   ; MAXTRAINS
+        jb drawtrains_pad
+        xor si, si
+drawtrains_letter:              ; pass 2: letters, so neighbouring trains never hide each other
         mov al, [trcell+si]
         cmp al, 0xFF   ; NOTRAIN
         je drawtrains_next
         call cellpos
         push dx
         push cx
-        mov bl, [trdest+si]
-        sub bl, 'A'
-        xor bh, bh
-        mov ah, [stationbody+bx]
+        mov ah, 0x0F
         mov al, [trdest+si]
         push ax
         call putcell
 drawtrains_next:
         inc si
         cmp si, 8   ; MAXTRAINS
-        jb drawtrains_train
+        jb drawtrains_letter
         pop si
         pop dx
         pop cx
@@ -664,92 +743,114 @@ drawhud:
         mov ax, [seconds]
         mov bl, 60
         div bl
-        mov dx, ax
-        mov ax, 0
+        mov dx, ax              ; dl = minutes, dh = seconds
+        xor ax, ax
         push ax
-        mov ax, 10
+        mov ax, 14
         push ax
-        mov ax, 0x6F
+        mov ax, 0x0F
         push ax
         mov al, dl
         xor ah, ah
         push ax
-        call print2d
-        mov ax, 0
+        call print2d            ; minutes
+        xor ax, ax
         push ax
-        mov ax, 12
+        mov ax, 16
         push ax
-        mov ax, 0x6F3A
+        mov ax, 0x0F3A
         push ax
-        call putcell
-        mov ax, 0
+        call putcell            ; colon
+        xor ax, ax
         push ax
-        mov ax, 13
+        mov ax, 17
         push ax
-        mov ax, 0x6F
+        mov ax, 0x0F
         push ax
         mov al, dh
         xor ah, ah
         push ax
-        call print2d
-        mov ax, 0
-        push ax
-        mov ax, 36
-        push ax
-        mov ax, 0x6AFB
-        push ax
-        call putcell
-        mov ax, 0
-        push ax
-        mov ax, 38
-        push ax
-        mov ax, 0x6F
-        push ax
-        push word [score]
-        call print2d
-        mov ax, 0
-        push ax
-        mov ax, 40
-        push ax
-        mov ax, 0x682F
-        push ax
-        call putcell
-        mov ax, 0
+        call print2d            ; seconds
+        xor ax, ax
         push ax
         mov ax, 41
         push ax
-        mov ax, 0x68
+        mov ax, 0x0F
+        push ax
+        push word [score]
+        call print2d            ; score
+        xor ax, ax
+        push ax
+        mov ax, 43
+        push ax
+        mov ax, 0x0F2F
+        push ax
+        call putcell            ; slash
+        xor ax, ax
+        push ax
+        mov ax, 44
+        push ax
+        mov ax, 0x0F
         push ax
         mov al, [wintarget]
         xor ah, ah
         push ax
-        call print2d
-        mov ax, 5   ; MAXMISTAKES
+        call print2d            ; deliveries needed to win
+        mov ax, 5
         sub ax, [mistakes]
         jns drawhud_hok
         xor ax, ax
 drawhud_hok:
-        mov bx, ax
+        mov bx, ax              ; bx = hearts left
         xor si, si
 drawhud_heart:
-        mov ax, 0
+        xor ax, ax
         push ax
         mov ax, si
         shl ax, 1
-        add ax, 60
+        add ax, 62
         push ax
-        mov ax, 0x6C03
+        mov ax, 0x0C03          ; red heart
         cmp si, bx
         jb drawhud_show
-        mov ax, 0x6803
+        mov ax, 0x0803          ; lost heart: dark grey
 drawhud_show:
         push ax
         call putcell
         inc si
-        cmp si, 5   ; MAXMISTAKES
+        cmp si, 5
         jb drawhud_heart
         pop si
         pop dx
+        pop bx
+        pop ax
+        ret
+
+drawpine:                       ; ax=row, bx=left column of a 5 wide pine tree on grass
+        push ax
+        push bx
+        push cx
+        push dx
+        inc bx
+        inc bx
+        mov cx, 1
+        mov dx, 0x2A1E          ; light green triangles
+        call fillrow
+        inc ax
+        dec bx
+        mov cx, 3
+        call fillrow
+        inc ax
+        dec bx
+        mov cx, 5
+        call fillrow
+        inc ax
+        inc bx
+        inc bx
+        mov dx, 0x26DB          ; brown trunk
+        call wordat
+        pop dx
+        pop cx
         pop bx
         pop ax
         ret
@@ -766,6 +867,237 @@ renderframe:
         pop ax
         ret
 
+strat:                          ; ax=row, bx=column, dx=attribute (low byte), si=string
+        push ax
+        push bx
+        push dx
+        push si
+        call printstr
+        ret
+
+wordat:                         ; ax=row, bx=column, dx=character + attribute word
+        push ax
+        push bx
+        push dx
+        call putcell
+        ret
+
+drawtree:                       ; ax=row, bx=left column of a 5 wide tree
+        push ax
+        push bx
+        push cx
+        push dx
+        inc bx
+        inc bx
+        mov cx, 1
+        mov dx, 0x0A1E          ; light green triangles
+        call fillrow
+        inc ax
+        dec bx
+        mov cx, 3
+        call fillrow
+        inc ax
+        dec bx
+        mov cx, 5
+        call fillrow
+        inc ax
+        inc bx
+        inc bx
+        mov dx, 0x06DB          ; brown trunk
+        call wordat
+        pop dx
+        pop cx
+        pop bx
+        pop ax
+        ret
+
+drawlight:                      ; ax=row, bx=centre column, dx=top lamp word, si=bottom lamp word
+        push ax
+        push bx
+        push cx
+        push dx
+        push di
+        mov di, ax
+        push dx
+        dec bx
+        mov cx, 3
+        mov dx, 0x7020          ; grey housing
+        call fillrow
+        inc ax
+        call fillrow
+        inc bx
+        pop dx
+        mov ax, di
+        call wordat             ; top lamp
+        mov dx, si
+        inc ax
+        call wordat             ; bottom lamp
+        mov dx, 0x08DB          ; post
+        mov cx, 5
+drawlight_post:
+        inc ax
+        call wordat
+        loop drawlight_post
+        mov dx, 0x07DC          ; base
+        dec bx
+        mov cx, 3
+        inc ax
+        call fillrow
+        pop di
+        pop dx
+        pop cx
+        pop bx
+        pop ax
+        ret
+
+drawmenustatic:
+        push ax
+        push bx
+        push cx
+        push dx
+        push si
+        xor ax, ax
+        push ax                 ; row 0
+        push ax                 ; column 0
+        mov ax, 25
+        push ax                 ; height
+        mov ax, 80
+        push ax                 ; width
+        mov ax, 0x0E
+        push ax                 ; yellow on black
+        mov ax, boxdouble
+        push ax
+        call drawbox            ; frame around the whole screen
+        mov ax, 5
+        mov bx, 30
+        mov dx, 0x0E
+        mov si, strtitle
+        call strat
+        mov bx, 3
+        mov cx, 25
+        mov dx, 0x0ECD          ; rail
+        call fillrow
+        mov bx, 51
+        call fillrow
+        mov ax, 7
+        mov bx, 26
+        mov dx, 0x0B
+        mov si, strsub
+        call strat
+        mov ax, 10
+        push ax
+        mov ax, 22
+        push ax
+        mov ax, 7
+        push ax
+        mov ax, 36
+        push ax
+        mov ax, 0x0E
+        push ax
+        mov ax, boxdouble
+        push ax
+        call drawbox            ; menu box
+        mov ax, 19
+        mov bx, 34
+        mov dx, 0x0B
+        mov si, strpress
+        call strat
+        mov bx, 3
+        mov cx, 29
+        mov dx, 0x0ECD
+        call fillrow
+        mov bx, 47
+        call fillrow
+        mov ax, 11
+        mov bx, 3
+        call drawtree
+        mov bx, 72
+        call drawtree
+        mov ax, 14
+        mov bx, 14
+        call drawtree
+        mov bx, 61
+        call drawtree
+        mov ax, 11
+        mov bx, 10
+        mov dx, 0x7C07          ; red lamp
+        mov si, 0x7807          ; lamp off
+        call drawlight
+        mov bx, 69
+        mov dx, 0x7A07          ; green lamp
+        mov si, 0x7207
+        call drawlight
+        pop si
+        pop dx
+        pop cx
+        pop bx
+        pop ax
+        ret
+
+drawmenuopts:
+        push ax
+        push bx
+        push cx
+        push dx
+        push si
+        push di
+        xor si, si              ; si = option number 0 or 1
+drawmenuopts_next:
+        mov al, [menusel]
+        xor ah, ah
+        mov dx, 0x0F20          ; not selected: white on black
+        cmp ax, si
+        jne drawmenuopts_row
+        mov dx, 0x1E20          ; selected: yellow on blue
+drawmenuopts_row:
+        mov ax, si
+        shl ax, 1
+        add ax, 12
+        mov di, ax              ; di = screen row of this option
+        mov bx, 24
+        mov cx, 32
+        call fillrow            ; bar behind the option
+        cmp dh, 0x1E
+        jne drawmenuopts_digit
+        mov ax, di
+        mov bx, 25
+        push dx
+        mov dx, 0x1E10          ; arrow
+        call wordat
+        pop dx
+drawmenuopts_digit:
+        mov ax, si
+        add al, '1'
+        mov ah, dh
+        push dx
+        mov dx, ax
+        mov ax, di
+        mov bx, 29
+        call wordat
+        pop dx
+        mov dl, dh              ; dl = attribute for the text
+        mov ax, strsingle
+        or si, si
+        jz drawmenuopts_text
+        mov ax, strcoop
+drawmenuopts_text:
+        push si
+        mov si, ax
+        mov ax, di
+        mov bx, 32
+        call strat
+        pop si
+        inc si
+        cmp si, 2
+        jb drawmenuopts_next
+        pop di
+        pop si
+        pop dx
+        pop cx
+        pop bx
+        pop ax
+        ret
+
 menuscreen:
         push bx
         push cx
@@ -773,226 +1105,42 @@ menuscreen:
         push si
         push di
         mov word [drawbase], bufarr
-        call drawscenery
-        mov ax, 12
-        call drawtunnel
-        mov ax, 12
-        push ax
-        mov ax, 13
-        push ax
-        mov ax, 6
-        push ax
-        mov ax, 0   ; TL_H
-        push ax
-        mov ax, 0
-        push ax
-        mov ax, 1
-        push ax
-        call tilerun
-        mov ax, 12
-        push ax
-        mov ax, 19
-        push ax
-        mov ax, 1
-        push ax
-        mov ax, 5   ; TL_NSW
-        push ax
-        mov ax, 0
-        push ax
-        mov ax, 0
-        push ax
-        call tilerun
-        mov ax, 8
-        push ax
-        mov ax, 19
-        push ax
-        mov ax, 4
-        push ax
-        mov ax, 1   ; TL_V
-        push ax
-        mov ax, 1
-        push ax
-        mov ax, 0
-        push ax
-        call tilerun
-        mov ax, 7
-        push ax
-        mov ax, 19
-        push ax
-        mov ax, 1
-        push ax
-        mov ax, 2   ; TL_SE
-        push ax
-        mov ax, 0
-        push ax
-        mov ax, 0
-        push ax
-        call tilerun
-        mov ax, 7
-        push ax
-        mov ax, 20
-        push ax
-        mov ax, 46
-        push ax
-        mov ax, 0   ; TL_H
-        push ax
-        mov ax, 0
-        push ax
-        mov ax, 1
-        push ax
-        call tilerun
-        mov ax, 13
-        push ax
-        mov ax, 19
-        push ax
-        mov ax, 4
-        push ax
-        mov ax, 1   ; TL_V
-        push ax
-        mov ax, 1
-        push ax
-        mov ax, 0
-        push ax
-        call tilerun
-        mov ax, 17
-        push ax
-        mov ax, 19
-        push ax
-        mov ax, 1
-        push ax
-        mov ax, 3   ; TL_NE
-        push ax
-        mov ax, 0
-        push ax
-        mov ax, 0
-        push ax
-        call tilerun
-        mov ax, 17
-        push ax
-        mov ax, 20
-        push ax
-        mov ax, 46
-        push ax
-        mov ax, 0   ; TL_H
-        push ax
-        mov ax, 0
-        push ax
-        mov ax, 1
-        push ax
-        call tilerun
-        mov ax, 11
-        push ax
-        mov ax, 19
-        push ax
-        mov ax, 0x6A07
-        push ax
-        call putcell
-        mov ax, 13
-        push ax
-        mov ax, 19
-        push ax
-        mov ax, 0x6C07
-        push ax
-        call putcell
-        mov ax, 12
-        push ax
-        mov ax, 15
-        push ax
-        mov ax, 0x4F41
-        push ax
-        call putcell
-        mov ax, 7
-        push ax
-        mov ax, 0
-        push ax
-        mov ax, '1'
-        push ax
-        call drawbuilding
-        mov ax, 17
-        push ax
-        mov ax, 1
-        push ax
-        mov ax, '2'
-        push ax
-        call drawbuilding
-        mov ax, 3
-        push ax
-        mov ax, 22
-        push ax
-        mov ax, 3
-        push ax
-        mov ax, 36
-        push ax
-        mov ax, 0x6E
-        push ax
-        mov ax, boxdouble
-        push ax
-        call drawbox
-        mov ax, 19
-        push ax
-        mov ax, 22
-        push ax
-        mov ax, 3
-        push ax
-        mov ax, 36
-        push ax
-        mov ax, 0x6E
-        push ax
-        mov ax, boxdouble
-        push ax
-        call drawbox
-        mov ax, 4
-        push ax
-        mov ax, 28
-        push ax
-        mov ax, 0x6E
-        push ax
-        mov ax, strkey1
-        push ax
-        call printstr
-        mov ax, 4
-        push ax
-        mov ax, 31
-        push ax
-        mov ax, 0x6F
-        push ax
-        mov ax, strsingle
-        push ax
-        call printstr
-        mov ax, 20
-        push ax
-        mov ax, 28
-        push ax
-        mov ax, 0x6E
-        push ax
-        mov ax, strkey2
-        push ax
-        call printstr
-        mov ax, 20
-        push ax
-        mov ax, 31
-        push ax
-        mov ax, 0x6F
-        push ax
-        mov ax, strcoop
-        push ax
-        call printstr
+        call drawmenustatic
+        mov byte [menusel], 0
+menuscreen_show:
+        call drawmenuopts
         call copyscreen
 menuscreen_wait:
         call getkey
-        cmp al, 0x02   ; SC_1
-        je menuscreen_single
-        cmp al, 0x03   ; SC_2
-        je menuscreen_coop
-        cmp al, 0x01   ; SC_ESC
+        cmp al, 0x02            ; key 1 starts single player at once
+        je menuscreen_one
+        cmp al, 0x03            ; key 2 starts multiplayer at once
+        je menuscreen_two
+        cmp al, 0x1C            ; ENTER starts the highlighted mode
+        je menuscreen_go
+        cmp al, 0x01            ; ESC leaves the program
+        je menuscreen_quit
+        cmp al, 0x48            ; arrow up highlights single player
+        je menuscreen_first
+        cmp al, 0x50            ; arrow down highlights multiplayer
         jne menuscreen_wait
-        xor al, al
-        jmp menuscreen_exit
-menuscreen_single:
+        mov byte [menusel], 1
+        jmp menuscreen_show
+menuscreen_first:
+        mov byte [menusel], 0
+        jmp menuscreen_show
+menuscreen_one:
         mov al, 1
         jmp menuscreen_exit
-menuscreen_coop:
+menuscreen_two:
         mov al, 2
+        jmp menuscreen_exit
+menuscreen_go:
+        mov al, [menusel]
+        inc al                  ; 1 = single player, 2 = co-op
+        jmp menuscreen_exit
+menuscreen_quit:
+        xor al, al
 menuscreen_exit:
         pop di
         pop si
@@ -1001,87 +1149,192 @@ menuscreen_exit:
         pop bx
         ret
 
-resultscreen:
+; ---------------------------------------------------------------
+; Shared two-option popup (pause menu and win/lose screen).
+; Set cbtitle/cbtcol/cbtattr/cbopt1/cbopt2/cbkey1/cbkey2/cbesc first.
+; Returns al = 0 for option 1, al = 1 for option 2.
+; Keys: UP/DOWN to highlight, ENTER to choose, hotkeys, ESC = cbesc.
+; ---------------------------------------------------------------
+drawchoicebox:
         push ax
-        call flushkeys
+        push bx
+        push cx
+        push dx
+        push si
+        push di
         mov word [drawbase], bufarr
         mov ax, 8
         push ax
         mov ax, 24
         push ax
-        mov ax, 7
+        mov ax, 8
         push ax
         mov ax, 32
         push ax
-        mov ax, 0x6E
+        mov ax, 0x1E
         push ax
         mov ax, boxdouble
         push ax
         call drawbox
+        mov ax, 10
+        push ax
+        mov ax, [cbtcol]
+        push ax
+        mov ax, [cbtattr]
+        push ax
+        mov ax, [cbtitle]
+        push ax
+        call printstr
+        xor di, di
+drawchoicebox_next:
+        mov dx, 0x1F20          ; not selected: white on the box's blue
+        cmp [cbsel], di
+        jne drawchoicebox_row
+        mov dx, 0x7020          ; selected: black on light grey bar
+drawchoicebox_row:
+        mov ax, di
+        add ax, 12
+        mov bx, 25
+        mov cx, 30
+        call fillrow            ; bar behind the option
+        cmp dh, 0x70
+        jne drawchoicebox_text
+        push dx
+        mov ax, di
+        add ax, 12
+        mov bx, 27
+        mov dx, 0x7010          ; arrow
+        call wordat
+        pop dx
+drawchoicebox_text:
+        mov dl, dh              ; dl = attribute for the text
+        mov si, [cbopt1]
+        or di, di
+        jz drawchoicebox_print
+        mov si, [cbopt2]
+drawchoicebox_print:
+        mov ax, di
+        add ax, 12
+        mov bx, 30
+        call strat
+        inc di
+        cmp di, 2
+        jb drawchoicebox_next
+        pop di
+        pop si
+        pop dx
+        pop cx
+        pop bx
+        pop ax
+        ret
+
+choicemenu:
+        call flushkeys
+        mov word [cbsel], 0
+choicemenu_show:
+        call drawchoicebox
+        call copyscreen
+choicemenu_wait:
+        call getkey
+        cmp al, 0x48            ; arrow up
+        je choicemenu_up
+        cmp al, 0x50            ; arrow down
+        je choicemenu_down
+        cmp al, 0x1C            ; ENTER
+        je choicemenu_enter
+        cmp al, [cbkey1]        ; hotkey for option 1
+        je choicemenu_pick0
+        cmp al, [cbkey2]        ; hotkey for option 2
+        je choicemenu_pick1
+        cmp al, 0x01            ; ESC
+        jne choicemenu_wait
+        mov al, [cbesc]
+        xor ah, ah
+        ret
+choicemenu_up:
+        mov word [cbsel], 0
+        jmp choicemenu_show
+choicemenu_down:
+        mov word [cbsel], 1
+        jmp choicemenu_show
+choicemenu_enter:
+        mov ax, [cbsel]
+        ret
+choicemenu_pick0:
+        xor ax, ax
+        ret
+choicemenu_pick1:
+        mov ax, 1
+        ret
+
+; al = 0 resume, 1 back to main menu
+pausescreen:
+        mov word [cbtitle], strpaused
+        mov word [cbtcol], 37
+        mov word [cbtattr], 0x1E
+        mov word [cbopt1], stropresume
+        mov word [cbopt2], stropmenu
+        mov byte [cbkey1], 0x13   ; R
+        mov byte [cbkey2], 0x32   ; M
+        mov byte [cbesc], 0       ; ESC again = resume
+        call choicemenu
+        ret
+
+; al = 1 replay, 0 back to main menu
+resultscreen:
         cmp byte [result], 1
         jne resultscreen_lose
-        mov ax, 10
-        push ax
-        mov ax, 36
-        push ax
-        mov ax, 0x6A
-        push ax
-        mov ax, strwin
-        push ax
-        call printstr
-        jmp resultscreen_options
+        mov word [cbtitle], strwin
+        mov word [cbtcol], 36
+        mov word [cbtattr], 0x1A
+        jmp resultscreen_go
 resultscreen_lose:
-        mov ax, 10
-        push ax
-        mov ax, 35
-        push ax
-        mov ax, 0x6C
-        push ax
-        mov ax, strlose
-        push ax
-        call printstr
-resultscreen_options:
-        mov ax, 12
-        push ax
-        mov ax, 28
-        push ax
-        mov ax, 0x6F
-        push ax
-        mov ax, stropts
-        push ax
-        call printstr
-        call copyscreen
-        pop ax
-resultscreen_wait:
-        call getkey
-        cmp al, 0x13   ; SC_R
-        je resultscreen_replay
-        cmp al, 0x01   ; SC_ESC
-        jne resultscreen_wait
-        xor al, al
-        ret
-resultscreen_replay:
-        mov al, 1
+        mov word [cbtitle], strlose
+        mov word [cbtcol], 35
+        mov word [cbtattr], 0x1C
+resultscreen_go:
+        mov word [cbopt1], stropreplay
+        mov word [cbopt2], stropmenu
+        mov byte [cbkey1], 0x13   ; R
+        mov byte [cbkey2], 0x32   ; M
+        mov byte [cbesc], 1       ; ESC = menu
+        call choicemenu
+        xor al, 1                 ; 0 -> 1 (replay), 1 -> 0 (menu)
         ret
 
-tilechar:       db 0xCD, 0xBA, 0xC9, 0xC8, 0xCC, 0xB9, 0xCA, 0xCB
-stationbody:    db 0x4F, 0x1F, 0x3F, 0x5F
-stationcap:     db 0x24, 0x21, 0x23, 0x25
-grasschars:     db ' ', ',', ' ', ' ', '.', ' ', ' ', '"', ' ', ' ', 0x27, ' ', ' ', '`', ' ', '.'
+cbtitle:        dw 0
+cbtcol:         dw 0
+cbtattr:        dw 0
+cbopt1:         dw 0
+cbopt2:         dw 0
+cbsel:          dw 0
+cbkey1:         db 0
+cbkey2:         db 0
+cbesc:          db 0
+strpaused:      db 'PAUSED', 0
+stropresume:    db 'RESUME', 0
+stropreplay:    db 'REPLAY', 0
+stropmenu:      db 'MENU', 0
 
-treetab:        db 3, 3, 5, 7, 8, 2, 12, 6, 15, 3, 20, 5, 23, 8, 23, 2, 14, 8, 4, 14
-                db 3, 74, 6, 77, 10, 72, 14, 75, 11, 77, 15, 72, 23, 73, 3, 68, 24, 77
-                db 3, 30, 4, 50, 3, 60, 7, 28, 8, 44, 7, 58, 11, 42, 10, 55, 12, 60
-                db 15, 28, 14, 38, 15, 58, 18, 35, 19, 50, 18, 60, 20, 28
-                db 23, 30, 23, 50, 24, 62, 22, 45
-                db 0xFF
+tufts:          db 3, 12, 2, 37, 5, 31, 6, 55, 9, 66, 10, 6, 14, 37, 16, 11, 17, 45, 17, 56, 19, 65, 22, 29, 22, 41, 0xFF
+trackfont:      db 0xFF, 0xFF, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0xFF, 0xFF   ; 0xD0 horizontal track: rails top and bottom, sleepers
+                db 0xC0, 0xC0, 0xC0, 0xFF, 0xFF, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xFF, 0xFF, 0xC0, 0xC0, 0xC0   ; 0xD1 vertical track, left half: rail on the left, sleepers
+                db 0x01, 0x01, 0x01, 0xFF, 0xFF, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0xFF, 0xFF, 0x01, 0x01, 0x01   ; 0xD2 vertical track, right half: rail on the right, sleepers
+                db 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF   ; 0xD3 strip along the bottom
+                db 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0   ; 0xD4 strip along the top
+                db 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0   ; 0xD5 strip on the left
+                db 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03   ; 0xD6 strip on the right
+bushes:         db 5, 20, 5, 59, 9, 41, 11, 3, 16, 29, 19, 50, 0xFF
 
 boxdouble:      db 0xC9, 0xCD, 0xBB, 0xBA, ' ', 0xBA, 0xC8, 0xCD, 0xBC
 
-strkey1:        db '1', 0
-strkey2:        db '2', 0
+strtitle:       db 'S W I T C H Y A R D', 0
+strsub:         db 0xC4, 0xC4, ' TRAIN ROUTE MANAGEMENT ', 0xC4, 0xC4, 0
+strpress:       db 'PRESS ENTER', 0
+strscore:       db 'SCORE:', 0
+strmist:        db 'MISTAKES:', 0
+strtime:        db 'TIME:', 0
 strsingle:      db 'SINGLE PLAYER', 0
-strcoop:        db 'TWO PLAYER CO-OP', 0
+strcoop:        db 'MULTIPLAYER', 0
 strwin:         db 'YOU WIN', 0
 strlose:        db 'GAME OVER', 0
-stropts:        db 'R  REPLAY     ESC  EXIT', 0

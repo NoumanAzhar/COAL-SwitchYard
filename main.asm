@@ -3,7 +3,7 @@
 ; Constants (plain numbers, no EQU):
 ;   MAXTRAINS    = 8
 ;   NOTRAIN      = 0xFF
-;   BASEINTERVAL = 7
+;   BASEINTERVAL = 12
 ;   SPAWNEVERY   = 10
 ;   MAXMISTAKES  = 5
 ;   WINSINGLE    = 10
@@ -60,6 +60,7 @@ wintarget:      db 10   ; WINSINGLE
 speedtarget:    db 6   ; SPEEDSINGLE
 keytab:         dw 0
 quitflag:       db 0
+menusel:        db 0            ; highlighted menu option (0 single, 1 co-op)
 
 drawbase:       dw 0            ; offset of the buffer currently drawn into
 bgarr:          times 4000 db 0 ; background screen image (80x25x2 bytes)
@@ -117,6 +118,16 @@ playgame_loop:
         call keyhandler
         cmp byte [quitflag], 1
         jne playgame_running
+        call pausescreen       ; ESC pauses: al = 0 resume, 1 menu
+        or al, al
+        jnz playgame_tomenu
+        mov byte [quitflag], 0
+        mov ax, [tickcount]    ; skip the time spent paused
+        mov [lastseen], ax
+        mov byte [dirty], 1
+        call flushkeys
+        jmp playgame_loop
+playgame_tomenu:
         xor al, al
         jmp playgame_exit
 playgame_running:
@@ -149,6 +160,7 @@ playgame_exit:
 
 start:
         call initsystem
+mainmenu:
         call menuscreen
         or al, al
         jz quitgame
@@ -158,9 +170,10 @@ start:
 replay:
         call playgame
         or al, al
-        jz quitgame
+        jz mainmenu            ; left from the pause menu
         call resultscreen
         or al, al
         jnz replay
+        jmp mainmenu           ; MENU chosen on the win/lose screen
 quitgame:
         call shutdown
