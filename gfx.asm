@@ -9,6 +9,7 @@ calcoffset:
         add di, ax
         add di, bx
         shl di, 1
+        add di, [drawbase]
         pop cx
         pop ax
         ret
@@ -20,7 +21,7 @@ putcell:
         push ax
         push bx
         push di
-        mov ax, [drawseg]
+        mov ax, cs
         mov es, ax
         mov ax, [bp+8]
         mov bx, [bp+6]
@@ -42,7 +43,7 @@ printstr:
         push bx
         push si
         push di
-        mov ax, [drawseg]
+        mov ax, cs
         mov es, ax
         mov ax, [bp+10]
         mov bx, [bp+8]
@@ -50,13 +51,13 @@ printstr:
         mov si, [bp+4]
         mov ah, [bp+6]
         cld
-.next:
+printstr_next:
         lodsb
         or al, al
-        jz .done
+        jz printstr_done
         stosw
-        jmp .next
-.done:
+        jmp printstr_next
+printstr_done:
         pop di
         pop si
         pop bx
@@ -72,7 +73,7 @@ print2d:
         push ax
         push bx
         push di
-        mov ax, [drawseg]
+        mov ax, cs
         mov es, ax
         mov ax, [bp+10]
         mov bx, [bp+8]
@@ -100,7 +101,7 @@ fillrow:
         push cx
         push di
         push ax
-        mov ax, [drawseg]
+        mov ax, cs
         mov es, ax
         pop ax
         call calcoffset
@@ -119,7 +120,7 @@ hline:
         push di
         push es
         push ax
-        mov ax, [drawseg]
+        mov ax, cs
         mov es, ax
         pop ax
         call calcoffset
@@ -128,12 +129,12 @@ hline:
         mov al, [si]
         stosw
         sub cx, 2
-        jcxz .right
+        jcxz hline_right
         mov al, [si+1]
-.mid:
+hline_mid:
         stosw
-        loop .mid
-.right:
+        loop hline_mid
+hline_right:
         mov al, [si+2]
         stosw
         pop es
@@ -159,16 +160,16 @@ drawbox:
         mov di, [bp+10]
         sub di, 2
         call hline
-.rows:
+drawbox_rows:
         or di, di
-        jz .bottom
+        jz drawbox_bottom
         inc ax
         add si, 3
         call hline
         sub si, 3
         dec di
-        jmp .rows
-.bottom:
+        jmp drawbox_rows
+drawbox_bottom:
         inc ax
         add si, 6
         call hline
@@ -188,12 +189,11 @@ copybg:
         push si
         push di
         push cx
-        mov ax, [bufseg]
+        mov ax, cs
         mov es, ax
-        mov ax, [bgseg]
         mov ds, ax
-        xor si, si
-        xor di, di
+        mov si, bgarr
+        mov di, bufarr
         mov cx, 2000
         cld
         rep movsw
@@ -212,11 +212,11 @@ copyscreen:
         push si
         push di
         push cx
-        mov ax, [bufseg]
+        mov ax, cs
         mov ds, ax
+        mov si, bufarr
         mov ax, 0xB800
         mov es, ax
-        xor si, si
         xor di, di
         mov cx, 2000
         cld
@@ -236,10 +236,10 @@ cellpos:
         shl bx, 1
         shl bx, 1
         shl bx, 1
-        mov al, [cells+bx+CELL_COL]
+        mov al, [cells+bx+1]   ; CELL_COL
         xor ah, ah
         mov cx, ax
-        mov al, [cells+bx+CELL_ROW]
+        mov al, [cells+bx+0]   ; CELL_ROW
         xor ah, ah
         mov dx, ax
         pop bx
@@ -250,20 +250,20 @@ tilecell:
         xor ah, ah
         mov bx, ax
         mov al, [tilechar+bx]
-        cmp bx, TL_H
-        jne .notflat
+        cmp bx, 0   ; TL_H
+        jne tilecell_notflat
         test cl, 1
-        jz .done
+        jz tilecell_done
         mov al, 0xD8
-        jmp .done
-.notflat:
-        cmp bx, TL_V
-        jne .done
+        jmp tilecell_done
+tilecell_notflat:
+        cmp bx, 1   ; TL_V
+        jne tilecell_done
         test dl, 1
-        jz .done
+        jz tilecell_done
         mov al, 0xD7
-.done:
-        mov ah, A_TRACK
+tilecell_done:
+        mov ah, 0x60   ; A_TRACK
         pop bx
         ret
 
@@ -279,7 +279,7 @@ tilerun:
         mov si, [bp+14]
         mov di, [bp+12]
         mov bx, [bp+10]
-.next:
+tilerun_next:
         mov cx, di
         mov dx, si
         mov ax, [bp+8]
@@ -291,7 +291,7 @@ tilerun:
         add si, [bp+6]
         add di, [bp+4]
         dec bx
-        jnz .next
+        jnz tilerun_next
         pop di
         pop si
         pop dx
@@ -308,13 +308,13 @@ drawgrass:
         push dx
         push di
         push es
-        mov ax, [drawseg]
+        mov ax, cs
         mov es, ax
         mov word [grassseed], 0x2F6B
-        xor di, di
+        mov di, [drawbase]
         mov cx, 2000
         cld
-.cell:
+drawgrass_cell:
         mov ax, [grassseed]
         mov bx, 25173
         mul bx
@@ -325,9 +325,9 @@ drawgrass:
         xor ah, ah
         mov bx, ax
         mov al, [grasschars+bx]
-        mov ah, A_GRASS
+        mov ah, 0x2A   ; A_GRASS
         stosw
-        loop .cell
+        loop drawgrass_cell
         pop es
         pop di
         pop dx
@@ -340,10 +340,10 @@ drawtrees:
         push ax
         push si
         xor si, si
-.tree:
+drawtrees_tree:
         mov al, [treetab+si]
         cmp al, 0xFF
-        je .done
+        je drawtrees_done
         xor ah, ah
         push ax
         mov al, [treetab+si+1]
@@ -353,12 +353,12 @@ drawtrees:
         shr ax, 1
         and al, 1
         add al, 5
-        mov ah, A_GRASS
+        mov ah, 0x2A   ; A_GRASS
         push ax
         call putcell
         add si, 2
-        jmp .tree
-.done:
+        jmp drawtrees_tree
+drawtrees_done:
         pop si
         pop ax
         ret
@@ -420,7 +420,7 @@ drawbuilding:
         mov dx, ax
         mov ax, [bp+8]
         dec ax
-        mov bx, STCOL
+        mov bx, 66   ; STCOL
         mov cx, 3
         call fillrow
         mov bx, [bp+6]
@@ -429,7 +429,7 @@ drawbuilding:
         mov dx, ax
         mov ax, [bp+8]
         inc ax
-        mov bx, STCOL
+        mov bx, 66   ; STCOL
         mov cx, 3
         call fillrow
         mov bx, [bp+6]
@@ -437,11 +437,11 @@ drawbuilding:
         mov al, 0x20
         mov dx, ax
         mov ax, [bp+8]
-        mov bx, STCOL+1
+        mov bx, 66+1   ; STCOL
         mov cx, 2
         call fillrow
         push word [bp+8]
-        mov ax, STCOL
+        mov ax, 66   ; STCOL
         push ax
         mov bx, [bp+6]
         mov ah, [stationbody+bx]
@@ -449,7 +449,7 @@ drawbuilding:
         push ax
         call putcell
         push word [bp+8]
-        mov ax, STCOL+3
+        mov ax, 66+3   ; STCOL
         push ax
         mov bx, [bp+6]
         mov ah, [stationcap+bx]
@@ -469,51 +469,50 @@ drawstatic:
         push cx
         push dx
         push si
-        mov ax, [bgseg]
-        mov [drawseg], ax
+        mov word [drawbase], bgarr
         call drawscenery
         mov ax, 9
         call drawtunnel
         mov ax, 18
         call drawtunnel
         xor si, si
-.cells:
+drawstatic_cells:
         mov bx, si
         shl bx, 1
         shl bx, 1
         shl bx, 1
-        mov cl, [cells+bx+CELL_COL]
+        mov cl, [cells+bx+1]   ; CELL_COL
         xor ch, ch
-        mov dl, [cells+bx+CELL_ROW]
+        mov dl, [cells+bx+0]   ; CELL_ROW
         xor dh, dh
-        mov al, [cells+bx+CELL_TILE]
-        cmp al, TL_NONE
-        je .nextcell
+        mov al, [cells+bx+6]   ; CELL_TILE
+        cmp al, 0xFF   ; TL_NONE
+        je drawstatic_nextcell
         call tilecell
         push dx
         push cx
         push ax
         call putcell
-.nextcell:
+drawstatic_nextcell:
         inc si
-        cmp si, CELLCOUNT
-        jb .cells
+        cmp si, 227   ; CELLCOUNT
+        jb drawstatic_cells
         xor si, si
-.badge:
+drawstatic_badge:
         mov al, [switchcell+si]
         call cellpos
         push dx
         push cx
         mov ax, si
         add ax, '1'
-        mov ah, A_BADGE
+        mov ah, 0x70   ; A_BADGE
         push ax
         call putcell
         inc si
         cmp si, 4
-        jb .badge
+        jb drawstatic_badge
         xor si, si
-.station:
+drawstatic_station:
         mov al, [stationcell+si]
         call cellpos
         mov bl, [stationletter+si]
@@ -527,7 +526,7 @@ drawstatic:
         call drawbuilding
         inc si
         cmp si, 5
-        jb .station
+        jb drawstatic_station
         xor ax, ax
         xor bx, bx
         mov cx, 80
@@ -551,7 +550,7 @@ drawsignals:
         push si
         push di
         xor si, si
-.switch:
+drawsignals_switch:
         mov al, [switchcell+si]
         xor ah, ah
         mov bx, ax
@@ -559,8 +558,8 @@ drawsignals:
         shl bx, 1
         shl bx, 1
         xor di, di
-.route:
-        mov al, [cells+bx+CELL_NEXT0+di]
+drawsignals_route:
+        mov al, [cells+bx+2+di]   ; CELL_NEXT0
         call cellpos
         push dx
         push cx
@@ -568,17 +567,17 @@ drawsignals:
         xor ah, ah
         cmp ax, di
         mov ax, 0x6C07
-        jne .lamp
+        jne drawsignals_lamp
         mov ax, 0x6A07
-.lamp:
+drawsignals_lamp:
         push ax
         call putcell
         inc di
         cmp di, 2
-        jb .route
+        jb drawsignals_route
         inc si
         cmp si, 4
-        jb .switch
+        jb drawsignals_switch
         pop di
         pop si
         pop dx
@@ -594,9 +593,9 @@ drawflashes:
         push dx
         push si
         xor si, si
-.next:
+drawflashes_next:
         cmp byte [stflash+si], 0
-        je .skip
+        je drawflashes_skip
         mov al, [stationcell+si]
         call cellpos
         mov bx, cx
@@ -609,15 +608,15 @@ drawflashes:
         call fillrow
         cmp byte [stflashbad+si], 0
         mov ax, 0x7458
-        jne .put
+        jne drawflashes_put
         mov ax, 0x72FB
-.put:
+drawflashes_put:
         push ax
         call putcell
-.skip:
+drawflashes_skip:
         inc si
         cmp si, 5
-        jb .next
+        jb drawflashes_next
         pop si
         pop dx
         pop cx
@@ -632,10 +631,10 @@ drawtrains:
         push dx
         push si
         xor si, si
-.train:
+drawtrains_train:
         mov al, [trcell+si]
-        cmp al, NOTRAIN
-        je .next
+        cmp al, 0xFF   ; NOTRAIN
+        je drawtrains_next
         call cellpos
         push dx
         push cx
@@ -646,10 +645,10 @@ drawtrains:
         mov al, [trdest+si]
         push ax
         call putcell
-.next:
+drawtrains_next:
         inc si
-        cmp si, MAXTRAINS
-        jb .train
+        cmp si, 8   ; MAXTRAINS
+        jb drawtrains_train
         pop si
         pop dx
         pop cx
@@ -725,11 +724,14 @@ drawhud:
         xor ah, ah
         push ax
         call print2d
-        mov ax, MAXMISTAKES
+        mov ax, 5   ; MAXMISTAKES
         sub ax, [mistakes]
+        jns drawhud_hok
+        xor ax, ax
+drawhud_hok:
         mov bx, ax
         xor si, si
-.heart:
+drawhud_heart:
         mov ax, 0
         push ax
         mov ax, si
@@ -738,14 +740,14 @@ drawhud:
         push ax
         mov ax, 0x6C03
         cmp si, bx
-        jb .show
+        jb drawhud_show
         mov ax, 0x6803
-.show:
+drawhud_show:
         push ax
         call putcell
         inc si
-        cmp si, MAXMISTAKES
-        jb .heart
+        cmp si, 5   ; MAXMISTAKES
+        jb drawhud_heart
         pop si
         pop dx
         pop bx
@@ -755,8 +757,7 @@ drawhud:
 renderframe:
         push ax
         call copybg
-        mov ax, [bufseg]
-        mov [drawseg], ax
+        mov word [drawbase], bufarr
         call drawsignals
         call drawflashes
         call drawtrains
@@ -771,8 +772,7 @@ menuscreen:
         push dx
         push si
         push di
-        mov ax, [bufseg]
-        mov [drawseg], ax
+        mov word [drawbase], bufarr
         call drawscenery
         mov ax, 12
         call drawtunnel
@@ -782,7 +782,7 @@ menuscreen:
         push ax
         mov ax, 6
         push ax
-        mov ax, TL_H
+        mov ax, 0   ; TL_H
         push ax
         mov ax, 0
         push ax
@@ -795,7 +795,7 @@ menuscreen:
         push ax
         mov ax, 1
         push ax
-        mov ax, TL_NSW
+        mov ax, 5   ; TL_NSW
         push ax
         mov ax, 0
         push ax
@@ -808,7 +808,7 @@ menuscreen:
         push ax
         mov ax, 4
         push ax
-        mov ax, TL_V
+        mov ax, 1   ; TL_V
         push ax
         mov ax, 1
         push ax
@@ -821,7 +821,7 @@ menuscreen:
         push ax
         mov ax, 1
         push ax
-        mov ax, TL_SE
+        mov ax, 2   ; TL_SE
         push ax
         mov ax, 0
         push ax
@@ -834,7 +834,7 @@ menuscreen:
         push ax
         mov ax, 46
         push ax
-        mov ax, TL_H
+        mov ax, 0   ; TL_H
         push ax
         mov ax, 0
         push ax
@@ -847,7 +847,7 @@ menuscreen:
         push ax
         mov ax, 4
         push ax
-        mov ax, TL_V
+        mov ax, 1   ; TL_V
         push ax
         mov ax, 1
         push ax
@@ -860,7 +860,7 @@ menuscreen:
         push ax
         mov ax, 1
         push ax
-        mov ax, TL_NE
+        mov ax, 3   ; TL_NE
         push ax
         mov ax, 0
         push ax
@@ -873,7 +873,7 @@ menuscreen:
         push ax
         mov ax, 46
         push ax
-        mov ax, TL_H
+        mov ax, 0   ; TL_H
         push ax
         mov ax, 0
         push ax
@@ -978,22 +978,22 @@ menuscreen:
         push ax
         call printstr
         call copyscreen
-.wait:
+menuscreen_wait:
         call getkey
-        cmp al, SC_1
-        je .single
-        cmp al, SC_2
-        je .coop
-        cmp al, SC_ESC
-        jne .wait
+        cmp al, 0x02   ; SC_1
+        je menuscreen_single
+        cmp al, 0x03   ; SC_2
+        je menuscreen_coop
+        cmp al, 0x01   ; SC_ESC
+        jne menuscreen_wait
         xor al, al
-        jmp .exit
-.single:
+        jmp menuscreen_exit
+menuscreen_single:
         mov al, 1
-        jmp .exit
-.coop:
+        jmp menuscreen_exit
+menuscreen_coop:
         mov al, 2
-.exit:
+menuscreen_exit:
         pop di
         pop si
         pop dx
@@ -1004,8 +1004,7 @@ menuscreen:
 resultscreen:
         push ax
         call flushkeys
-        mov ax, [bufseg]
-        mov [drawseg], ax
+        mov word [drawbase], bufarr
         mov ax, 8
         push ax
         mov ax, 24
@@ -1020,7 +1019,7 @@ resultscreen:
         push ax
         call drawbox
         cmp byte [result], 1
-        jne .lose
+        jne resultscreen_lose
         mov ax, 10
         push ax
         mov ax, 36
@@ -1030,8 +1029,8 @@ resultscreen:
         mov ax, strwin
         push ax
         call printstr
-        jmp .options
-.lose:
+        jmp resultscreen_options
+resultscreen_lose:
         mov ax, 10
         push ax
         mov ax, 35
@@ -1041,7 +1040,7 @@ resultscreen:
         mov ax, strlose
         push ax
         call printstr
-.options:
+resultscreen_options:
         mov ax, 12
         push ax
         mov ax, 28
@@ -1053,15 +1052,15 @@ resultscreen:
         call printstr
         call copyscreen
         pop ax
-.wait:
+resultscreen_wait:
         call getkey
-        cmp al, SC_R
-        je .replay
-        cmp al, SC_ESC
-        jne .wait
+        cmp al, 0x13   ; SC_R
+        je resultscreen_replay
+        cmp al, 0x01   ; SC_ESC
+        jne resultscreen_wait
         xor al, al
         ret
-.replay:
+resultscreen_replay:
         mov al, 1
         ret
 
