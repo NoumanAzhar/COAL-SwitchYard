@@ -236,24 +236,14 @@ cellpos:
         shl bx, 1
         shl bx, 1
         shl bx, 1
-        mov al, [cells+bx+1]   ; CELL_COL
+        mov al, [cells+bx+CELL_COL]   ; CELL_COL
         xor ah, ah
         mov cx, ax
-        mov al, [cells+bx+0]   ; CELL_ROW
+        mov al, [cells+bx+CELL_ROW]   ; CELL_ROW
         xor ah, ah
         mov dx, ax
         pop bx
         ret
-
-; ---------------------------------------------------------------------------
-; Game screen graphics (text mode 80x25, video memory 0xB800 only)
-;   row 0      HUD: TIME | SCORE | hearts on black
-;   row 1      double yellow rule
-;   rows 2-24  grass field, yellow frame on the left and bottom, river on the right
-; Track layout (row, column):
-;   spine columns 14-15 (rows 5-22), entries at rows 9 and 19 (columns 3-14),
-;   stations A,B,C,D,D at rows 5,8,13,16,22 (columns 68-71)
-; ---------------------------------------------------------------------------
 
 drawgrass:
         push ax
@@ -486,14 +476,14 @@ drawstatic_cells:
         shl bx, 1
         shl bx, 1
         shl bx, 1
-        mov cl, [cells+bx+1]   ; CELL_COL
+        mov cl, [cells+bx+CELL_COL]   ; CELL_COL
         xor ch, ch
-        mov dl, [cells+bx+0]   ; CELL_ROW
+        mov dl, [cells+bx+CELL_ROW]   ; CELL_ROW
         xor dh, dh
-        mov al, [cells+bx+6]   ; CELL_TILE
-        cmp al, 0xFF   ; TL_NONE
+        mov al, [cells+bx+CELL_TILE]   ; CELL_TILE
+        cmp al, TL_NONE   ; TL_NONE
         je drawstatic_nextcell
-        cmp al, 1      ; TL_V: spine, two columns wide
+        cmp al, TL_V      ; TL_V: spine, two columns wide
         je drawstatic_spine
         push dx
         push cx
@@ -515,7 +505,7 @@ drawstatic_spine:
         call putcell
 drawstatic_nextcell:
         inc si
-        cmp si, 255   ; CELLCOUNT
+        cmp si, CELLCOUNT   ; CELLCOUNT
         jb drawstatic_cells
         xor si, si
 drawstatic_badge:
@@ -599,18 +589,18 @@ drawsignals_switch:
         mov al, [swstate+si]
         xor ah, ah
         mov di, ax
-        mov al, [cells+bx+2+di] ; CELL_NEXT0 + selected route
+        mov al, [cells+bx+CELL_NEXT0+di] ; CELL_NEXT0 + selected route
         xor ah, ah
         mov di, ax
         shl di, 1
         shl di, 1
         shl di, 1               ; di = record of the next cell
-        mov dl, [cells+di+0]    ; CELL_ROW
+        mov dl, [cells+di+CELL_ROW]    ; CELL_ROW
         xor dh, dh
-        mov cl, [cells+di+1]    ; CELL_COL
+        mov cl, [cells+di+CELL_COL]    ; CELL_COL
         xor ch, ch
         mov al, 0x10            ; right arrow
-        cmp dl, [cells+bx+0]
+        cmp dl, [cells+bx+CELL_ROW]
         je drawsignals_put
         mov al, 0x1F            ; down arrow
         ja drawsignals_put
@@ -679,7 +669,7 @@ drawtrains:                     ; black box with the destination letter
         xor si, si
 drawtrains_pad:                 ; pass 1: black padding beside every train
         mov al, [trcell+si]
-        cmp al, 0xFF   ; NOTRAIN
+        cmp al, NOTRAIN   ; NOTRAIN
         je drawtrains_padnext
         call cellpos
         mov ax, dx
@@ -692,19 +682,19 @@ drawtrains_pad:                 ; pass 1: black padding beside every train
         shl bx, 1
         shl bx, 1
         shl bx, 1
-        cmp byte [cells+bx+6], 0   ; only horizontal track gets right padding
+        cmp byte [cells+bx+CELL_TILE], TL_H   ; only horizontal track gets right padding
         jne drawtrains_padnext
         mov bx, cx
         inc bx
         call wordat
 drawtrains_padnext:
         inc si
-        cmp si, 8   ; MAXTRAINS
+        cmp si, MAXTRAINS   ; MAXTRAINS
         jb drawtrains_pad
         xor si, si
 drawtrains_letter:              ; pass 2: letters, so neighbouring trains never hide each other
         mov al, [trcell+si]
-        cmp al, 0xFF   ; NOTRAIN
+        cmp al, NOTRAIN   ; NOTRAIN
         je drawtrains_next
         call cellpos
         push dx
@@ -715,7 +705,7 @@ drawtrains_letter:              ; pass 2: letters, so neighbouring trains never 
         call putcell
 drawtrains_next:
         inc si
-        cmp si, 8   ; MAXTRAINS
+        cmp si, MAXTRAINS   ; MAXTRAINS
         jb drawtrains_letter
         pop si
         pop dx

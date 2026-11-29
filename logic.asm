@@ -389,7 +389,7 @@ keyhandler_next:
         call getkeynb
         or al, al
         jz keyhandler_done
-        cmp al, 0x01   ; SC_ESC
+        cmp al, SC_ESC   ; SC_ESC
         jne keyhandler_lookup
         mov byte [quitflag], 1
         jmp keyhandler_done
@@ -436,13 +436,13 @@ setupmode:
         mov [gamemode], al
         cmp al, 1
         jne setupmode_coop
-        mov byte [wintarget], 10   ; WINSINGLE
-        mov byte [speedtarget], 6   ; SPEEDSINGLE
+        mov byte [wintarget], WINSINGLE   ; WINSINGLE
+        mov byte [speedtarget], SPEEDSINGLE   ; SPEEDSINGLE
         mov word [keytab], keysingle
         ret
 setupmode_coop:
-        mov byte [wintarget], 20   ; WINCOOP
-        mov byte [speedtarget], 12   ; SPEEDCOOP
+        mov byte [wintarget], WINCOOP   ; WINCOOP
+        mov byte [speedtarget], SPEEDCOOP   ; SPEEDCOOP
         mov word [keytab], keycoop
         ret
 
@@ -459,11 +459,11 @@ resetgame:
         cld
         rep stosb
         mov di, trcell
-        mov cx, 8   ; MAXTRAINS
-        mov al, 0xFF   ; NOTRAIN
+        mov cx, MAXTRAINS   ; MAXTRAINS
+        mov al, NOTRAIN   ; NOTRAIN
         rep stosb
-        mov word [moveinterval], 12   ; BASEINTERVAL (timer ticks per cell move)
-        mov byte [spawncount], 10   ; SPAWNEVERY
+        mov word [moveinterval], BASEINTERVAL   ; BASEINTERVAL (timer ticks per cell move)
+        mov byte [spawncount], SPAWNEVERY   ; SPAWNEVERY
         mov byte [dirty], 1
         mov ax, [tickcount]
         mov [lastseen], ax
@@ -509,14 +509,14 @@ rebuildocc:
         xor si, si
 rebuildocc_train:
         mov al, [trcell+si]
-        cmp al, 0xFF   ; NOTRAIN
+        cmp al, NOTRAIN   ; NOTRAIN
         je rebuildocc_next
         xor ah, ah
         mov di, ax
         mov byte [occ+di], 1
 rebuildocc_next:
         inc si
-        cmp si, 8   ; MAXTRAINS
+        cmp si, MAXTRAINS   ; MAXTRAINS
         jb rebuildocc_train
         pop si
         pop di
@@ -533,7 +533,7 @@ nextcell:
         shl bx, 1
         shl bx, 1
         shl bx, 1
-        mov al, [cells+bx+4]   ; CELL_SWITCH
+        mov al, [cells+bx+CELL_SWITCH]   ; CELL_SWITCH
         or al, al
         jz nextcell_plain
         dec al
@@ -542,10 +542,10 @@ nextcell:
         mov al, [swstate+di]
         xor ah, ah
         mov di, ax
-        mov al, [cells+bx+2+di]   ; CELL_NEXT0
+        mov al, [cells+bx+CELL_NEXT0+di]   ; CELL_NEXT0
         jmp nextcell_done
 nextcell_plain:
-        mov al, [cells+bx+2]   ; CELL_NEXT0
+        mov al, [cells+bx+CELL_NEXT0]   ; CELL_NEXT0
 nextcell_done:
         pop di
         pop bx
@@ -559,7 +559,7 @@ planmoves:
 planmoves_train:
         mov al, [trcell+si]
         mov [trnew+si], al
-        cmp al, 0xFF   ; NOTRAIN
+        cmp al, NOTRAIN   ; NOTRAIN
         je planmoves_next
         call nextcell
         xor ah, ah
@@ -572,7 +572,7 @@ planmoves_train:
         mov [trnew+si], al
 planmoves_next:
         inc si
-        cmp si, 8   ; MAXTRAINS
+        cmp si, MAXTRAINS   ; MAXTRAINS
         jb planmoves_train
         pop di
         pop si
@@ -602,7 +602,7 @@ checkend:
         push ax
         cmp byte [result], 0
         jne checkend_done
-        cmp word [mistakes], 5   ; MAXMISTAKES
+        cmp word [mistakes], MAXMISTAKES   ; MAXMISTAKES
         jb checkend_notlost
         mov byte [result], 2
         jmp checkend_done
@@ -621,10 +621,10 @@ arrive:
         push di
         cmp byte [result], 0
         jne arrive_gone
-        mov al, [cells+bx+7]   ; CELL_SIDX
+        mov al, [cells+bx+CELL_SIDX]   ; CELL_SIDX
         xor ah, ah
         mov di, ax
-        mov byte [stflash+di], 8   ; FLASHTICKS
+        mov byte [stflash+di], FLASHTICKS   ; FLASHTICKS
         mov al, [trdest+si]
         cmp al, dl
         jne arrive_wrong
@@ -636,7 +636,7 @@ arrive_wrong:
         mov byte [stflashbad+di], 1
         inc word [mistakes]
 arrive_gone:
-        mov byte [trcell+si], 0xFF   ; NOTRAIN
+        mov byte [trcell+si], NOTRAIN   ; NOTRAIN
         call checkend
         pop di
         pop ax
@@ -650,7 +650,7 @@ applymoves:
         xor si, si
 applymoves_train:
         mov al, [trcell+si]
-        cmp al, 0xFF   ; NOTRAIN
+        cmp al, NOTRAIN   ; NOTRAIN
         je applymoves_next
         mov ah, [trnew+si]
         cmp ah, al
@@ -662,13 +662,13 @@ applymoves_train:
         shl bx, 1
         shl bx, 1
         shl bx, 1
-        mov dl, [cells+bx+5]   ; CELL_STATION
+        mov dl, [cells+bx+CELL_STATION]   ; CELL_STATION
         or dl, dl
         jz applymoves_next
         call arrive
 applymoves_next:
         inc si
-        cmp si, 8   ; MAXTRAINS
+        cmp si, MAXTRAINS   ; MAXTRAINS
         jb applymoves_train
         pop si
         pop dx
@@ -685,10 +685,10 @@ spawntrain:
         push di
         xor si, si
 spawntrain_find:
-        cmp byte [trcell+si], 0xFF   ; NOTRAIN
+        cmp byte [trcell+si], NOTRAIN   ; NOTRAIN
         je spawntrain_gotslot
         inc si
-        cmp si, 8   ; MAXTRAINS
+        cmp si, MAXTRAINS   ; MAXTRAINS
         jb spawntrain_find
         jmp spawntrain_done
 spawntrain_gotslot:
@@ -738,7 +738,7 @@ updatetrains:
         call applymoves
         call rebuildocc
         inc byte [spawncount]
-        cmp byte [spawncount], 10   ; SPAWNEVERY
+        cmp byte [spawncount], SPAWNEVERY   ; SPAWNEVERY
         jb updatetrains_done
         mov byte [spawncount], 0
         call spawntrain

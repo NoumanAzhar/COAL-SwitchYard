@@ -1,49 +1,47 @@
 [org 0x0100]
 
-; Constants (plain numbers, no EQU):
-;   MAXTRAINS    = 8
-;   NOTRAIN      = 0xFF
-;   BASEINTERVAL = 12
-;   SPAWNEVERY   = 10
-;   MAXMISTAKES  = 5
-;   WINSINGLE    = 10
-;   WINCOOP      = 20
-;   SPEEDSINGLE  = 6
-;   SPEEDCOOP    = 12
-;   FLASHTICKS   = 8
-;   CELL_ROW     = 0
-;   CELL_COL     = 1
-;   CELL_NEXT0   = 2
-;   CELL_NEXT1   = 3
-;   CELL_SWITCH  = 4
-;   CELL_STATION = 5
-;   CELL_TILE    = 6
-;   CELL_SIDX    = 7
-;   TL_H         = 0
-;   TL_V         = 1
-;   TL_SE        = 2
-;   TL_NE        = 3
-;   TL_NSE       = 4
-;   TL_NSW       = 5
-;   TL_NEW       = 6
-;   TL_EWS       = 7
-;   TL_NONE      = 0xFF
-;   STCOL        = 66
-;   A_GRASS      = 0x2A
-;   A_TRACK      = 0x60
-;   A_BADGE      = 0x70
-;   SC_ESC       = 0x01
-;   SC_1         = 0x02
-;   SC_2         = 0x03
-;   SC_R         = 0x13
-;   CELLCOUNT    = 227
+; Constants (assembly-time names; they use no memory)
+MAXTRAINS       equ 8       ; train slots on screen
+NOTRAIN         equ 0xFF    ; marks an empty train slot
+BASEINTERVAL    equ 12      ; timer ticks between train moves
+SPAWNEVERY      equ 10      ; try to spawn a train every 10 movement updates
+MAXMISTAKES     equ 5       ; lose at this many mistakes
+WINSINGLE       equ 10      ; deliveries to win, single player
+WINCOOP         equ 20      ; deliveries to win, co-op
+SPEEDSINGLE     equ 6       ; speed-up score, single player
+SPEEDCOOP       equ 12      ; speed-up score, co-op
+FLASHTICKS      equ 8       ; station flash length
+CELL_ROW        equ 0       ; byte positions inside a cells record
+CELL_COL        equ 1
+CELL_NEXT0      equ 2
+CELL_NEXT1      equ 3
+CELL_SWITCH     equ 4
+CELL_STATION    equ 5
+CELL_TILE       equ 6
+CELL_SIDX       equ 7
+TL_H            equ 0       ; tile codes
+TL_V            equ 1
+TL_SE           equ 2
+TL_NE           equ 3
+TL_NSE          equ 4
+TL_NSW          equ 5
+TL_NEW          equ 6
+TL_EWS          equ 7
+TL_NONE         equ 0xFF
+STCOL           equ 66
+A_GRASS         equ 0x2A    ; screen attributes
+A_TRACK         equ 0x60
+A_BADGE         equ 0x70
+SC_ESC          equ 0x01    ; keyboard scancodes
+SC_1            equ 0x02
+SC_2            equ 0x03
+SC_R            equ 0x13
+CELLCOUNT       equ 255     ; records in the cells table
 
-        jmp start
+    jmp start
 
-
-
-
-
+%include "gfx.asm"
+%include "logic.asm"
 
 tickcount:      dw 0
 lastseen:       dw 0
@@ -56,8 +54,8 @@ keystate:       times 128 db 0
 seed:           dw 0x1234
 grassseed:      dw 0
 gamemode:       db 1
-wintarget:      db 10   ; WINSINGLE
-speedtarget:    db 6   ; SPEEDSINGLE
+wintarget:      db WINSINGLE   ; WINSINGLE
+speedtarget:    db SPEEDSINGLE   ; SPEEDSINGLE
 keytab:         dw 0
 quitflag:       db 0
 menusel:        db 0            ; highlighted menu option (0 single, 1 co-op)
@@ -73,9 +71,9 @@ statebegin:
 swstate:        times 4 db 0
 stflash:        times 5 db 0
 stflashbad:     times 5 db 0
-trcell:         times 8 db 0   ; MAXTRAINS
-trdest:         times 8 db 0   ; MAXTRAINS
-trnew:          times 8 db 0   ; MAXTRAINS
+trcell:         times MAXTRAINS db 0   ; MAXTRAINS
+trdest:         times MAXTRAINS db 0   ; MAXTRAINS
+trnew:          times MAXTRAINS db 0   ; MAXTRAINS
 occ:            times 256 db 0
 claim:          times 256 db 0
 score:          dw 0
@@ -89,9 +87,6 @@ spawncount:     db 0
 result:         db 0
 dirty:          db 0
 stateend:
-
-%include "gfx.asm"
-%include "logic.asm"
 
 initsystem:
         mov ax, 0x0003         ; INT 10h AH=00: set 80x25 colour text mode (also clears screen)
