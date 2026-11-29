@@ -680,6 +680,7 @@ spawntrain:
         push ax
         push bx
         push cx
+        push dx
         push si
         push di
         xor si, si
@@ -691,39 +692,41 @@ spawntrain_find:
         jb spawntrain_find
         jmp spawntrain_done
 spawntrain_gotslot:
-        mov cx, 2
+        mov cx, 4               ; pick the destination first: A-D, 25% each
+        call random
+        add al, 'A'
+        mov dl, al              ; dl = destination letter
+        cmp al, 'A'
+        jne spawntrain_anyentry
+        xor bx, bx              ; A is only reachable from entry 1
+        jmp spawntrain_try
+spawntrain_anyentry:
+        mov cx, 2               ; B, C, D can come from either entry
         call random
         mov bx, ax
+spawntrain_try:
         mov al, [entrycell+bx]
         xor ah, ah
         mov di, ax
         cmp byte [occ+di], 0
-        je spawntrain_free
-        xor bx, 1
+        je spawntrain_set
+        cmp dl, 'A'
+        je spawntrain_done      ; A cannot use entry 2: skip until entry 1 is clear
+        xor bx, 1               ; entry busy: try the other one
         mov al, [entrycell+bx]
         xor ah, ah
         mov di, ax
         cmp byte [occ+di], 0
         jne spawntrain_done
-spawntrain_free:
-        or bx, bx
-        jnz spawntrain_second
-        mov cx, 4
-        call random
-        add al, 'A'
-        jmp spawntrain_set
-spawntrain_second:
-        mov cx, 3
-        call random
-        add al, 'B'
 spawntrain_set:
-        mov [trdest+si], al
+        mov [trdest+si], dl
         mov ax, di
         mov [trcell+si], al
         mov byte [occ+di], 1
 spawntrain_done:
         pop di
         pop si
+        pop dx
         pop cx
         pop bx
         pop ax

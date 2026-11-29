@@ -212,16 +212,6 @@ copyscreen:
         push si
         push di
         push cx
-        push dx
-        mov dx, 0x3DA          ; wait for the start of vertical retrace to avoid tearing
-copyscreen_w1:
-        in al, dx
-        test al, 8
-        jnz copyscreen_w1
-copyscreen_w2:
-        in al, dx
-        test al, 8
-        jz copyscreen_w2
         mov ax, cs
         mov ds, ax
         mov si, bufarr
@@ -231,7 +221,6 @@ copyscreen_w2:
         mov cx, 2000
         cld
         rep movsw
-        pop dx
         pop cx
         pop di
         pop si
