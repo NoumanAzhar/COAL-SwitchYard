@@ -1311,7 +1311,6 @@ strtitle:       db 'S W I T C H Y A R D', 0
 strsub:         db 0xC4, 0xC4, ' TRAIN ROUTE MANAGEMENT ', 0xC4, 0xC4, 0
 strpress:       db 'PRESS ENTER', 0
 strscore:       db 'SCORE:', 0
-strmist:        db 'MISTAKES:', 0
 strtime:        db 'TIME:', 0
 strsingle:      db 'SINGLE PLAYER', 0
 strcoop:        db 'MULTIPLAYER', 0

@@ -21,21 +21,8 @@ CELL_TILE       equ 6
 CELL_SIDX       equ 7
 TL_H            equ 0       ; tile codes
 TL_V            equ 1
-TL_SE           equ 2
-TL_NE           equ 3
-TL_NSE          equ 4
-TL_NSW          equ 5
-TL_NEW          equ 6
-TL_EWS          equ 7
 TL_NONE         equ 0xFF
-STCOL           equ 66
-A_GRASS         equ 0x2A    ; screen attributes
-A_TRACK         equ 0x60
-A_BADGE         equ 0x70
 SC_ESC          equ 0x01    ; keyboard scancodes
-SC_1            equ 0x02
-SC_2            equ 0x03
-SC_R            equ 0x13
 CELLCOUNT       equ 255     ; records in the cells table
 
     jmp start
@@ -52,7 +39,6 @@ kbtail:         dw 0
 kbbuf:          times 16 db 0
 keystate:       times 128 db 0
 seed:           dw 0x1234
-grassseed:      dw 0
 gamemode:       db 1
 wintarget:      db WINSINGLE   ; WINSINGLE
 speedtarget:    db SPEEDSINGLE   ; SPEEDSINGLE
